@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Find my class</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; font-family: system-ui, sans-serif; background:#fff; color:#152238; }
+  body { display:flex; flex-direction:column; height:100dvh; }
+  header { background:#1f3a93; color:#fff; padding:12px 14px; }
+  h1 { font-size:1.25rem; margin:0 0 8px; }
+  input { width:100%; padding:11px; font-size:16px; border:0; border-radius:6px; }
+  #list { list-style:none; margin:0; padding:0; max-height:28vh; overflow:auto; }
+  #list button { width:100%; text-align:left; padding:10px 14px; font-size:15px; background:#fff; border:0; border-bottom:1px solid #dde; color:inherit; }
+  #map { flex:1; min-height:0; }
+  footer { padding:10px 14px; border-top:4px solid #ffc629; font-size:14px; }
+  .act { display:inline-block; padding:9px 13px; margin:6px 6px 0 0; border-radius:6px; border:0; background:#ffc629; color:#152238; font-size:14px; font-weight:600; text-decoration:none; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Find my class</h1>
+  <input id="q" type="search" placeholder="Type a room or building" aria-label="Search for a room or building">
+</header>
+<ul id="list"></ul>
+<div id="map"></div>
+<footer>
+  <div id="status" aria-live="polite">Pick a class to see where it is.</div>
+  <button class="act" id="locate">Show my location</button>
+  <a class="act" id="directions" target="_blank" rel="noopener" hidden>Open walking directions</a>
+  <button class="act" id="copy" hidden>Copy my buildings</button>
+</footer>
+<script>
+// PASTE YOUR BUILDINGS HERE (use the ?edit mode to make this list)
+const PLACES = [];
+// Where the map opens before any building is added
+const START = [11.5564, 104.9282];
+
+const EDIT = new URLSearchParams(location.search).has('edit');
+const $ = id => document.getElementById(id);
+let places = PLACES, me = null, meDot, ring, line, target, watching = false;
+if (EDIT) { try { places = JSON.parse(localStorage.getItem('places')) || PLACES; } catch (e) {} }
+
+const map = L.map('map').setView(START, 14);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, referrerPolicy:'strict-origin-when-cross-origin', attribution:'© OpenStreetMap contributors'}).addTo(map);
+const pins = L.layerGroup().addTo(map);
+
+function label(p) {
+  const d = document.createElement('div');
+  const b = document.createElement('b');
+  b.textContent = p.name;
+  d.append(b, document.createElement('br'), p.rooms || '');
+  return d;
+}
+
+function draw() {
+  pins.clearLayers();
+  places.forEach(p => p.pin = L.marker([p.lat, p.lng]).bindPopup(label(p)).on('click', () => choose(p)).addTo(pins));
+  search();
+}
+
+function search() {
+  const q = $('q').value.trim().toLowerCase();
+  $('list').replaceChildren(...places
+    .filter(p => q && (p.name + ' ' + p.rooms).toLowerCase().includes(q))
+    .map(p => {
+      const li = document.createElement('li'), b = document.createElement('button');
+      b.textContent = p.name + (p.rooms ? ' (' + p.rooms + ')' : '');
+      b.onclick = () => { $('q').value = ''; search(); choose(p); };
+      li.append(b);
+      return li;
+    }));
+}
+
+function choose(p) {
+  target = p;
+  map.setView([p.lat, p.lng], 18);
+  p.pin.openPopup();
+  $('directions').href = 'https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=' + p.lat + ',' + p.lng;
+  $('directions').hidden = false;
+  update();
+}
+
+function update() {
+  if (line) line.remove();
+  if (!target) return;
+  if (!me) { $('status').textContent = 'Going to ' + target.name + '. Tap "Show my location" to see how far it is.'; return; }
+  const to = L.latLng(target.lat, target.lng), m = Math.round(me.distanceTo(to));
+  line = L.polyline([me, to], {color:'#1f3a93', dashArray:'8 8'}).addTo(map);
+  $('status').textContent = m < 20 ? 'You are at ' + target.name + '.' :
+    target.name + ' is about ' + m + ' m away, around ' + Math.ceil(m / 75) + ' min on foot.';
+}
+
+$('locate').onclick = () => {
+  if (me) map.setView(me, 18);
+  if (watching) return;
+  if (!navigator.geolocation) { $('status').textContent = 'This browser cannot share your location.'; return; }
+  watching = true;
+  $('status').textContent = 'Finding you…';
+  map.locate({watch:true, enableHighAccuracy:true});
+};
+map.on('locationfound', e => {
+  const first = !me;
+  me = e.latlng;
+  if (!meDot) {
+    ring = L.circle(me, {radius:e.accuracy, weight:0, fillOpacity:.15}).addTo(map);
+    meDot = L.circleMarker(me, {radius:8, color:'#fff', fillColor:'#e02424', fillOpacity:1}).bindTooltip('You').addTo(map);
+  }
+  meDot.setLatLng(me);
+  ring.setLatLng(me).setRadius(e.accuracy);
+  if (first) map.setView(me, 17);
+  if (target) update(); else $('status').textContent = 'You are the red dot.';
+});
+map.on('locationerror', () => {
+  map.stopLocate();
+  watching = false;
+  $('status').textContent = 'Location is off. Allow it for this site in your browser settings, then try again.';
+});
+
+$('q').oninput = search;
+
+if (EDIT) {
+  $('copy').hidden = false;
+  $('status').textContent = 'Edit mode: tap the map on a building to add it.';
+  map.on('click', e => {
+    const name = prompt('Building name?');
+    if (!name) return;
+    const rooms = prompt('Rooms or classes inside? (separate with commas)') || '';
+    places.push({name, rooms, lat:+e.latlng.lat.toFixed(6), lng:+e.latlng.lng.toFixed(6)});
+    draw();
+    try { localStorage.setItem('places', JSON.stringify(places.map(({pin, ...p}) => p))); } catch (err) {}
+  });
+  $('copy').onclick = () => {
+    const text = 'const PLACES = ' + JSON.stringify(places.map(({pin, ...p}) => p), null, 2) + ';';
+    navigator.clipboard.writeText(text).then(() => $('status').textContent = 'Copied.', () => prompt('Copy this:', text));
+  };
+}
+
+draw();
+if (location.protocol === 'file:') $('status').textContent = 'The map is blocked when opened as a file. Put this page online first.';
+if (places.length) map.fitBounds(places.map(p => [p.lat, p.lng]), {padding:[30,30], maxZoom:18});
+</script>
+</body>
+</html>
