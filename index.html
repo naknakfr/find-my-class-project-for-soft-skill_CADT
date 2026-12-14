@@ -18,6 +18,7 @@
   #map { flex:1; min-height:0; }
   footer { padding:10px 14px; border-top:4px solid #ffc629; font-size:14px; }
   .act { display:inline-block; padding:9px 13px; margin:6px 6px 0 0; border-radius:6px; border:0; background:#ffc629; color:#152238; font-size:14px; font-weight:600; text-decoration:none; }
+  .remove-place { margin-top:8px; padding:6px 9px; border:0; border-radius:4px; background:#b42318; color:#fff; font:inherit; cursor:pointer; }
   [hidden] { display:none !important; }
 </style>
 </head>
@@ -54,7 +55,35 @@ function label(p) {
   const b = document.createElement('b');
   b.textContent = p.name;
   d.append(b, document.createElement('br'), p.rooms || '');
+  if (EDIT) {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'remove-place';
+    remove.textContent = 'Remove location';
+    remove.setAttribute('aria-label', 'Remove ' + p.name);
+    L.DomEvent.on(remove, 'click', L.DomEvent.stopPropagation);
+    remove.onclick = () => removePlace(p);
+    d.append(document.createElement('br'), remove);
+  }
   return d;
+}
+
+function savePlaces() {
+  try { localStorage.setItem('places', JSON.stringify(places.map(({pin, ...p}) => p))); } catch (err) {}
+}
+
+function removePlace(p) {
+  const index = places.indexOf(p);
+  if (index < 0) return;
+  places.splice(index, 1);
+  if (target === p) {
+    target = null;
+    $('directions').hidden = true;
+    $('status').textContent = 'Removed ' + p.name + '.';
+    update();
+  }
+  draw();
+  savePlaces();
 }
 
 function draw() {
@@ -132,7 +161,7 @@ if (EDIT) {
     const rooms = prompt('Rooms or classes inside? (separate with commas)') || '';
     places.push({name, rooms, lat:+e.latlng.lat.toFixed(6), lng:+e.latlng.lng.toFixed(6)});
     draw();
-    try { localStorage.setItem('places', JSON.stringify(places.map(({pin, ...p}) => p))); } catch (err) {}
+    savePlaces();
   });
   $('copy').onclick = () => {
     const text = 'const PLACES = ' + JSON.stringify(places.map(({pin, ...p}) => p), null, 2) + ';';
