@@ -6,6 +6,9 @@
 <title>Find my class</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <style>
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; font-family: system-ui, sans-serif; background:#fff; color:#152238; }
@@ -34,17 +37,27 @@
   <button class="act" id="locate">Show my location</button>
   <a class="act" id="directions" target="_blank" rel="noopener" hidden>Open walking directions</a>
   <button class="act" id="copy" hidden>Copy my buildings</button>
+  <button class="act" id="sign-in" hidden>Sign in to edit</button>
+  <button class="act" id="sign-out" hidden>Sign out</button>
 </footer>
 <script>
-// PASTE YOUR BUILDINGS HERE (use the ?edit mode to make this list)
+// Keep this list empty; locations are loaded from the shared Firebase database.
 const PLACES = [];
-// Where the map opens before any building is added
+const FIREBASE_CONFIG = {
+  apiKey: 'YOUR_API_KEY',
+  authDomain: 'YOUR_PROJECT_ID.firebaseapp.com',
+  projectId: 'YOUR_PROJECT_ID'
+};
+// Replace this with the UID of each approved Google account.
+const EDITOR_UIDS = ['REPLACE_WITH_EDITOR_UID'];
 const START = [11.5564, 104.9282];
 
 const EDIT = new URLSearchParams(location.search).has('edit');
 const $ = id => document.getElementById(id);
+const firebaseConfigured = FIREBASE_CONFIG.apiKey !== 'YOUR_API_KEY' && FIREBASE_CONFIG.projectId !== 'YOUR_PROJECT_ID';
 let places = PLACES, me = null, meDot, ring, line, target, watching = false;
-if (EDIT) { try { places = JSON.parse(localStorage.getItem('places')) || PLACES; } catch (e) {} }
+let db = null, auth = null, isEditor = false;
+const placesDocument = () => db.collection('mapData').doc('locations');
 
 const map = L.map('map').setView(START, 14);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, referrerPolicy:'strict-origin-when-cross-origin', attribution:'© OpenStreetMap contributors'}).addTo(map);
@@ -55,7 +68,7 @@ function label(p) {
   const b = document.createElement('b');
   b.textContent = p.name;
   d.append(b, document.createElement('br'), p.rooms || '');
-  if (EDIT) {
+  if (EDIT && isEditor) {
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'remove-place';
@@ -68,22 +81,28 @@ function label(p) {
   return d;
 }
 
-function savePlaces() {
-  try { localStorage.setItem('places', JSON.stringify(places.map(({pin, ...p}) => p))); } catch (err) {}
+function savePlaces(nextPlaces) {
+  return placesDocument().set({places: nextPlaces.map(({pin, ...p}) => p)});
 }
 
-function removePlace(p) {
+async function removePlace(p) {
+  if (!isEditor) return;
   const index = places.indexOf(p);
   if (index < 0) return;
-  places.splice(index, 1);
-  if (target === p) {
-    target = null;
-    $('directions').hidden = true;
-    $('status').textContent = 'Removed ' + p.name + '.';
-    update();
+  const nextPlaces = places.filter(place => place !== p);
+  try {
+    await savePlaces(nextPlaces);
+    places = nextPlaces;
+    if (target === p) {
+      target = null;
+      $('directions').hidden = true;
+      $('status').textContent = 'Removed ' + p.name + '.';
+      update();
+    }
+    draw();
+  } catch (err) {
+    $('status').textContent = 'Could not remove location. Check your connection and editor access, then try again.';
   }
-  draw();
-  savePlaces();
 }
 
 function draw() {
@@ -152,16 +171,47 @@ map.on('locationerror', () => {
 
 $('q').oninput = search;
 
+function updateEditorControls(user) {
+  isEditor = Boolean(user && EDITOR_UIDS.includes(user.uid));
+  if (!EDIT) return;
+  $('sign-in').hidden = Boolean(user);
+  $('sign-out').hidden = !user;
+  $('copy').hidden = !isEditor;
+  draw();
+  if (isEditor) {
+    $('status').textContent = 'Edit mode: tap the map on a building to add it.';
+  } else if (user) {
+    $('status').textContent = 'This Google account is not approved to edit. Add UID ' + user.uid + ' to EDITOR_UIDS and firestore.rules.';
+  } else if (firebaseConfigured) {
+    $('status').textContent = 'Sign in with an approved Google account to edit locations.';
+  }
+}
+
+$('sign-in').onclick = () => {
+  auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(() => {
+    $('status').textContent = 'Could not sign in. Check that Google sign-in is enabled for this Firebase project.';
+  });
+};
+$('sign-out').onclick = () => auth.signOut().catch(() => {
+  $('status').textContent = 'Could not sign out. Please try again.';
+});
+
 if (EDIT) {
-  $('copy').hidden = false;
-  $('status').textContent = 'Edit mode: tap the map on a building to add it.';
-  map.on('click', e => {
+  map.on('click', async e => {
+    if (!isEditor) return;
     const name = prompt('Building name?');
-    if (!name) return;
+    if (!name || !name.trim()) return;
     const rooms = prompt('Rooms or classes inside? (separate with commas)') || '';
-    places.push({name, rooms, lat:+e.latlng.lat.toFixed(6), lng:+e.latlng.lng.toFixed(6)});
-    draw();
-    savePlaces();
+    const place = {name:name.trim(), rooms, lat:+e.latlng.lat.toFixed(6), lng:+e.latlng.lng.toFixed(6)};
+    const nextPlaces = [...places, place];
+    try {
+      await savePlaces(nextPlaces);
+      places = nextPlaces;
+      draw();
+      $('status').textContent = 'Added ' + place.name + ' to the shared map.';
+    } catch (err) {
+      $('status').textContent = 'Could not save location. Check your connection and editor access, then try again.';
+    }
   });
   $('copy').onclick = () => {
     const text = 'const PLACES = ' + JSON.stringify(places.map(({pin, ...p}) => p), null, 2) + ';';
@@ -169,9 +219,26 @@ if (EDIT) {
   };
 }
 
-draw();
+if (firebaseConfigured) {
+  firebase.initializeApp(FIREBASE_CONFIG);
+  auth = firebase.auth();
+  db = firebase.firestore();
+  placesDocument().onSnapshot(snapshot => {
+    places = snapshot.exists && Array.isArray(snapshot.data().places) ? snapshot.data().places : PLACES;
+    draw();
+    if (places.length) map.fitBounds(places.map(p => [p.lat, p.lng]), {padding:[30,30], maxZoom:18});
+    else if (!EDIT) $('status').textContent = 'No locations have been added yet.';
+  }, () => {
+    $('status').textContent = 'Could not load shared locations. Check the Firebase configuration and Firestore rules.';
+  });
+  auth.onAuthStateChanged(updateEditorControls);
+} else {
+  draw();
+  $('status').textContent = 'Shared locations are not configured yet. Set up Firebase to enable the shared map.';
+  if (places.length) map.fitBounds(places.map(p => [p.lat, p.lng]), {padding:[30,30], maxZoom:18});
+}
+
 if (location.protocol === 'file:') $('status').textContent = 'The map is blocked when opened as a file. Put this page online first.';
-if (places.length) map.fitBounds(places.map(p => [p.lat, p.lng]), {padding:[30,30], maxZoom:18});
 </script>
 </body>
 </html>
