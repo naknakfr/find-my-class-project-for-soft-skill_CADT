@@ -38,8 +38,10 @@
   <button class="act" id="copy" hidden>Copy my buildings</button>
 </footer>
 <script>
-// Keep this list empty; locations are loaded from the shared Firebase database.
-const PLACES = [];
+// Seed locations used when no shared locations are available.
+const PLACES = [
+  {name:'CADT ENTRANCE', rooms:'', lat:11.6528, lng:104.911713}
+];
 const FIREBASE_CONFIG = {
   apiKey: 'YOUR_API_KEY',
   authDomain: 'YOUR_PROJECT_ID.firebaseapp.com',
@@ -246,7 +248,8 @@ if (firebaseConfigured) {
   firebase.initializeApp(FIREBASE_CONFIG);
   db = firebase.firestore();
   placesDocument().onSnapshot(snapshot => {
-    places = snapshot.exists && Array.isArray(snapshot.data().places) ? snapshot.data().places : PLACES;
+    const sharedPlaces = snapshot.exists && Array.isArray(snapshot.data().places) ? snapshot.data().places : [];
+    places = sharedPlaces.length ? sharedPlaces : PLACES;
     try {
       localStorage.setItem(LOCAL_PLACES_KEY, JSON.stringify(places));
     } catch (err) {

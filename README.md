@@ -13,4 +13,4 @@ The normal page and `?edit` page read the same locations from Firebase Cloud Fir
 
 Open the deployed site with `?edit` to show the add, edit, remove, and copy controls. Firestore rules cannot verify a URL query parameter, so these rules allow anyone to write to the locations document, even without the `?edit` link. Do not use this setup for sensitive data. Firebase must be configured and the rules deployed before shared locations can be saved.
 
-If Firebase is not configured, locations added, edited, or removed are saved in the current browser and remain searchable there, but are not shared with other visitors.
+If Firebase is not configured, seed locations in `PLACES` are shown by default. Locations added, edited, or removed are saved in the current browser and remain searchable there, but are not shared with other visitors.
