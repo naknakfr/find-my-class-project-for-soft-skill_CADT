@@ -7,7 +7,6 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <style>
   * { box-sizing: border-box; }
@@ -37,8 +36,6 @@
   <button class="act" id="locate">Show my location</button>
   <a class="act" id="directions" target="_blank" rel="noopener" hidden>Open walking directions</a>
   <button class="act" id="copy" hidden>Copy my buildings</button>
-  <button class="act" id="sign-in" hidden>Sign in to edit</button>
-  <button class="act" id="sign-out" hidden>Sign out</button>
 </footer>
 <script>
 // Keep this list empty; locations are loaded from the shared Firebase database.
@@ -48,16 +45,16 @@ const FIREBASE_CONFIG = {
   authDomain: 'YOUR_PROJECT_ID.firebaseapp.com',
   projectId: 'YOUR_PROJECT_ID'
 };
-// Replace this with the UID of each approved Google account.
-const EDITOR_UIDS = ['REPLACE_WITH_EDITOR_UID'];
 const START = [11.5564, 104.9282];
 
-const EDIT = new URLSearchParams(location.search).has('edit');
+const params = new URLSearchParams(location.search);
+const EDIT = params.has('edit') || params.has('eidt');
 const $ = id => document.getElementById(id);
 const firebaseConfigured = FIREBASE_CONFIG.apiKey !== 'YOUR_API_KEY' && FIREBASE_CONFIG.projectId !== 'YOUR_PROJECT_ID';
 let places = PLACES, me = null, meDot, ring, line, target, watching = false;
-let db = null, auth = null, isEditor = false;
+let db = null;
 const placesDocument = () => db.collection('mapData').doc('locations');
+$('copy').hidden = !EDIT;
 
 const map = L.map('map').setView(START, 14);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, referrerPolicy:'strict-origin-when-cross-origin', attribution:'© OpenStreetMap contributors'}).addTo(map);
@@ -68,7 +65,16 @@ function label(p) {
   const b = document.createElement('b');
   b.textContent = p.name;
   d.append(b, document.createElement('br'), p.rooms || '');
-  if (EDIT && isEditor) {
+  if (EDIT) {
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'remove-place';
+    edit.textContent = 'Edit location';
+    edit.setAttribute('aria-label', 'Edit ' + p.name);
+    L.DomEvent.on(edit, 'click', L.DomEvent.stopPropagation);
+    edit.onclick = () => editPlace(p);
+    d.append(document.createElement('br'), edit);
+
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'remove-place';
@@ -85,8 +91,28 @@ function savePlaces(nextPlaces) {
   return placesDocument().set({places: nextPlaces.map(({pin, ...p}) => p)});
 }
 
+async function editPlace(p) {
+  if (!EDIT) return;
+  const name = prompt('Building name?', p.name);
+  if (!name || !name.trim()) return;
+  const rooms = prompt('Rooms or classes inside? (separate with commas)', p.rooms || '');
+  if (rooms === null) return;
+  const updated = {...p, name:name.trim(), rooms};
+  const nextPlaces = places.map(place => place === p ? updated : place);
+  try {
+    await savePlaces(nextPlaces);
+    places = nextPlaces;
+    if (target === p) target = updated;
+    draw();
+    if (target === updated) update();
+    $('status').textContent = 'Updated ' + updated.name + ' on the shared map.';
+  } catch (err) {
+    $('status').textContent = 'Could not update location. Check your connection and Firestore access, then try again.';
+  }
+}
+
 async function removePlace(p) {
-  if (!isEditor) return;
+  if (!EDIT) return;
   const index = places.indexOf(p);
   if (index < 0) return;
   const nextPlaces = places.filter(place => place !== p);
@@ -171,34 +197,9 @@ map.on('locationerror', () => {
 
 $('q').oninput = search;
 
-function updateEditorControls(user) {
-  isEditor = Boolean(user && EDITOR_UIDS.includes(user.uid));
-  if (!EDIT) return;
-  $('sign-in').hidden = Boolean(user);
-  $('sign-out').hidden = !user;
-  $('copy').hidden = !isEditor;
-  draw();
-  if (isEditor) {
-    $('status').textContent = 'Edit mode: tap the map on a building to add it.';
-  } else if (user) {
-    $('status').textContent = 'This Google account is not approved to edit. Add UID ' + user.uid + ' to EDITOR_UIDS and firestore.rules.';
-  } else if (firebaseConfigured) {
-    $('status').textContent = 'Sign in with an approved Google account to edit locations.';
-  }
-}
-
-$('sign-in').onclick = () => {
-  auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(() => {
-    $('status').textContent = 'Could not sign in. Check that Google sign-in is enabled for this Firebase project.';
-  });
-};
-$('sign-out').onclick = () => auth.signOut().catch(() => {
-  $('status').textContent = 'Could not sign out. Please try again.';
-});
-
 if (EDIT) {
+  $('status').textContent = 'Edit mode: tap the map to add a location.';
   map.on('click', async e => {
-    if (!isEditor) return;
     const name = prompt('Building name?');
     if (!name || !name.trim()) return;
     const rooms = prompt('Rooms or classes inside? (separate with commas)') || '';
@@ -221,7 +222,6 @@ if (EDIT) {
 
 if (firebaseConfigured) {
   firebase.initializeApp(FIREBASE_CONFIG);
-  auth = firebase.auth();
   db = firebase.firestore();
   placesDocument().onSnapshot(snapshot => {
     places = snapshot.exists && Array.isArray(snapshot.data().places) ? snapshot.data().places : PLACES;
@@ -231,10 +231,9 @@ if (firebaseConfigured) {
   }, () => {
     $('status').textContent = 'Could not load shared locations. Check the Firebase configuration and Firestore rules.';
   });
-  auth.onAuthStateChanged(updateEditorControls);
 } else {
   draw();
-  $('status').textContent = 'Shared locations are not configured yet. Set up Firebase to enable the shared map.';
+  $('status').textContent = 'Shared locations are not configured yet. Set up Firebase to save locations for everyone.';
   if (places.length) map.fitBounds(places.map(p => [p.lat, p.lng]), {padding:[30,30], maxZoom:18});
 }
 

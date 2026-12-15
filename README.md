@@ -5,11 +5,10 @@ Concept: a QR code for students to navigate through the school with ease and wit
 
 ## Shared locations setup
 
-The normal page and `?edit` page read the same locations from Firebase Cloud Firestore. Visitors can search, open a location, show walking distance, and get walking directions. Only Google accounts whose Firebase user ID is explicitly approved can add or remove locations.
+The normal page and `?edit` page read the same locations from Firebase Cloud Firestore. Visitors can search, open a location, show walking distance, and get walking directions. Anyone can add, edit, or remove locations on the `?edit` page.
 
-1. Create a Firebase project, add a Firestore database, and enable **Google** under Authentication > Sign-in method. Register the URL hosting this page as an authorized domain in Authentication settings.
+1. Create a Firebase project and add a Firestore database.
 2. In Firebase project settings, copy the web app configuration into `FIREBASE_CONFIG` in `index.html` (`apiKey`, `authDomain`, and `projectId`). These are Firebase client settings, not admin credentials.
-3. Deploy `firestore.rules` from this repository to the project's Firestore database. Replace `REPLACE_WITH_EDITOR_UID` in the rules with the approved editor's Firebase Authentication UID.
-4. Open the deployed site with `?edit`, sign in with that Google account, and copy the UID shown if the account is not approved yet. Put the same UID in `EDITOR_UIDS` in `index.html`, then publish that configuration.
+3. Deploy `firestore.rules` from this repository to the project's Firestore database.
 
-Firestore permits public reads for the normal map but allows writes only from the configured UID; the edit-only controls are not the security boundary. Do not loosen the rules to public writes. Firebase must be configured and the rules deployed before shared locations can be saved.
+Open the deployed site with `?edit` to show the add, edit, remove, and copy controls. Firestore rules cannot verify a URL query parameter, so these rules allow anyone to write to the locations document, even without the `?edit` link. Do not use this setup for sensitive data. Firebase must be configured and the rules deployed before shared locations can be saved.

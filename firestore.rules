@@ -3,8 +3,7 @@ service cloud.firestore {
   match /databases/{database}/documents {
     match /mapData/locations {
       allow read: if true;
-      allow create, update: if request.auth != null
-        && request.auth.uid in ['REPLACE_WITH_EDITOR_UID'];
+      allow create, update: if true;
       allow delete: if false;
     }
   }
