@@ -51,7 +51,19 @@ const params = new URLSearchParams(location.search);
 const EDIT = params.has('edit') || params.has('eidt');
 const $ = id => document.getElementById(id);
 const firebaseConfigured = FIREBASE_CONFIG.apiKey !== 'YOUR_API_KEY' && FIREBASE_CONFIG.projectId !== 'YOUR_PROJECT_ID';
-let places = PLACES, me = null, meDot, ring, line, target, watching = false;
+const LOCAL_PLACES_KEY = 'find-my-class-locations';
+function loadLocalPlaces() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LOCAL_PLACES_KEY) || 'null');
+    return Array.isArray(saved) ? saved.filter(p =>
+      p && typeof p.name === 'string' && Number.isFinite(p.lat) && Number.isFinite(p.lng)
+    ) : PLACES;
+  } catch (err) {
+    console.warn('Could not load locations saved on this device.', err);
+    return PLACES;
+  }
+}
+let places = loadLocalPlaces(), me = null, meDot, ring, line, target, watching = false;
 let db = null;
 const placesDocument = () => db.collection('mapData').doc('locations');
 $('copy').hidden = !EDIT;
@@ -88,7 +100,10 @@ function label(p) {
 }
 
 function savePlaces(nextPlaces) {
-  return placesDocument().set({places: nextPlaces.map(({pin, ...p}) => p)});
+  const savedPlaces = nextPlaces.map(({pin, ...p}) => p);
+  localStorage.setItem(LOCAL_PLACES_KEY, JSON.stringify(savedPlaces));
+  if (!db) return Promise.resolve(false);
+  return placesDocument().set({places: savedPlaces}).then(() => true);
 }
 
 async function editPlace(p) {
@@ -99,15 +114,17 @@ async function editPlace(p) {
   if (rooms === null) return;
   const updated = {...p, name:name.trim(), rooms};
   const nextPlaces = places.map(place => place === p ? updated : place);
+  places = nextPlaces;
+  if (target === p) target = updated;
+  draw();
   try {
-    await savePlaces(nextPlaces);
-    places = nextPlaces;
-    if (target === p) target = updated;
-    draw();
+    const shared = await savePlaces(nextPlaces);
     if (target === updated) update();
-    $('status').textContent = 'Updated ' + updated.name + ' on the shared map.';
+    $('status').textContent = shared
+      ? 'Updated ' + updated.name + ' on the shared map.'
+      : 'Updated ' + updated.name + ' on this device. Set up Firebase to share it.';
   } catch (err) {
-    $('status').textContent = 'Could not update location. Check your connection and Firestore access, then try again.';
+    $('status').textContent = 'Updated ' + updated.name + ' on this device, but could not sync it. Check your connection and Firestore access.';
   }
 }
 
@@ -116,18 +133,21 @@ async function removePlace(p) {
   const index = places.indexOf(p);
   if (index < 0) return;
   const nextPlaces = places.filter(place => place !== p);
+  const removedTarget = target === p;
+  places = nextPlaces;
+  if (removedTarget) {
+    target = null;
+    $('directions').hidden = true;
+  }
+  draw();
   try {
-    await savePlaces(nextPlaces);
-    places = nextPlaces;
-    if (target === p) {
-      target = null;
-      $('directions').hidden = true;
-      $('status').textContent = 'Removed ' + p.name + '.';
-      update();
-    }
-    draw();
+    const shared = await savePlaces(nextPlaces);
+    if (removedTarget) update();
+    $('status').textContent = shared
+      ? 'Removed ' + p.name + '.'
+      : 'Removed ' + p.name + ' from this device. Set up Firebase to share the change.';
   } catch (err) {
-    $('status').textContent = 'Could not remove location. Check your connection and editor access, then try again.';
+    $('status').textContent = 'Removed ' + p.name + ' from this device, but could not sync the change. Check your connection and Firestore access.';
   }
 }
 
@@ -205,13 +225,15 @@ if (EDIT) {
     const rooms = prompt('Rooms or classes inside? (separate with commas)') || '';
     const place = {name:name.trim(), rooms, lat:+e.latlng.lat.toFixed(6), lng:+e.latlng.lng.toFixed(6)};
     const nextPlaces = [...places, place];
+    places = nextPlaces;
+    draw();
     try {
-      await savePlaces(nextPlaces);
-      places = nextPlaces;
-      draw();
-      $('status').textContent = 'Added ' + place.name + ' to the shared map.';
+      const shared = await savePlaces(nextPlaces);
+      $('status').textContent = shared
+        ? 'Added ' + place.name + ' to the shared map.'
+        : 'Added ' + place.name + ' on this device. Set up Firebase to share it.';
     } catch (err) {
-      $('status').textContent = 'Could not save location. Check your connection and editor access, then try again.';
+      $('status').textContent = 'Added ' + place.name + ' on this device, but could not sync it. Check your connection and Firestore access.';
     }
   });
   $('copy').onclick = () => {
@@ -225,6 +247,11 @@ if (firebaseConfigured) {
   db = firebase.firestore();
   placesDocument().onSnapshot(snapshot => {
     places = snapshot.exists && Array.isArray(snapshot.data().places) ? snapshot.data().places : PLACES;
+    try {
+      localStorage.setItem(LOCAL_PLACES_KEY, JSON.stringify(places));
+    } catch (err) {
+      console.warn('Could not cache shared locations on this device.', err);
+    }
     draw();
     if (places.length) map.fitBounds(places.map(p => [p.lat, p.lng]), {padding:[30,30], maxZoom:18});
     else if (!EDIT) $('status').textContent = 'No locations have been added yet.';
@@ -233,7 +260,9 @@ if (firebaseConfigured) {
   });
 } else {
   draw();
-  $('status').textContent = 'Shared locations are not configured yet. Set up Firebase to save locations for everyone.';
+  $('status').textContent = places.length
+    ? 'Showing locations saved on this device. Set up Firebase to share locations with everyone.'
+    : 'Shared locations are not configured yet. You can add locations on this device, or set up Firebase to share them.';
   if (places.length) map.fitBounds(places.map(p => [p.lat, p.lng]), {padding:[30,30], maxZoom:18});
 }
 
